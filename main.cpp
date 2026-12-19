@@ -1,4 +1,4 @@
-﻿#ifndef _WIN32_WINNT
+#ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #endif
 #include <windows.h>
@@ -211,7 +211,7 @@ static IGraphBuilder* g_camGraph = nullptr;
 static IMediaControl* g_camControl = nullptr;
 static IVideoWindow* g_camVideoWindow = nullptr;
 static IBaseFilter* g_camSourceFilter = nullptr;
-static const wchar_t* kCamPreviewClass = L"AeroCamPreviewWnd";
+static const wchar_t* kCamPreviewClass = L"LeafCamPreviewWnd";
 static HWND g_camHudWnd = nullptr;
 static const int kCamPreviewPad = 2; // thin gray border
 static const int kCamHudH = 24;
@@ -406,7 +406,7 @@ static std::wstring AppDataFolderW() {
 		CoTaskMemFree(path);
 	}
 	if (result.empty()) return L"";
-	return result + L"\\Aero Clips";
+	return result + L"\\Leaf";
 }
 
 static void EnsurePrivateFolderAclW(const std::wstring& folder) {
@@ -465,18 +465,65 @@ static std::wstring UiScaleConfigPathW() {
 	// Caminho antigo (pasta do .exe). Mantido so como fonte de migracao:
 	// dois .exe em pastas diferentes geravam dois .ini divergentes.
 	std::wstring folder = AppFolderW();
-	return folder.empty() ? L"" : folder + L"\\Aero Clips.ini";
+	return folder.empty() ? L"" : folder + L"\\Leaf.ini";
+}
+
+// Copia um .ini da marca antiga (Aero Clips) para o caminho novo (Leaf),
+// trocando o cabecalho da secao. Melhor esforco: se falhar, o app apenas
+// comeca com os padroes.
+static bool CopyLegacySettingsW(const std::wstring& src, const std::wstring& dst) {
+	if (src.empty() || dst.empty() || src == dst) return false;
+	if (GetFileAttributesW(src.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+	HANDLE in = CreateFileW(src.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+		nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (in == INVALID_HANDLE_VALUE) return false;
+	LARGE_INTEGER size = {};
+	std::string data;
+	if (GetFileSizeEx(in, &size) && size.QuadPart > 0 && size.QuadPart < 1024 * 1024) {
+		data.resize((size_t)size.QuadPart);
+		DWORD read = 0;
+		if (!ReadFile(in, data.data(), (DWORD)data.size(), &read, nullptr)) data.clear();
+		else data.resize(read);
+	}
+	CloseHandle(in);
+	if (data.empty()) return false;
+	size_t header = data.find("[AeroClips]");
+	if (header != std::string::npos) data.replace(header, 11, "[Leaf]");
+	HANDLE out = CreateFileW(dst.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+		FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (out == INVALID_HANDLE_VALUE) return false;
+	DWORD written = 0;
+	bool ok = WriteFile(out, data.data(), (DWORD)data.size(), &written, nullptr) != 0;
+	CloseHandle(out);
+	return ok;
+}
+
+static void MigrateLegacySettingsW(const std::wstring& path) {
+	if (path.empty() || GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return;
+	std::wstring appFolder = AppFolderW();
+	if (!appFolder.empty()) {
+		if (path == appFolder + L"\\Leaf.ini" &&
+			CopyLegacySettingsW(appFolder + L"\\Aero Clips.ini", path)) return;
+	}
+	std::wstring leafFolder = AppDataFolderW();
+	size_t slash = leafFolder.find_last_of(L'\\');
+	if (slash != std::wstring::npos) {
+		std::wstring oldFolder = leafFolder.substr(0, slash) + L"\\Aero Clips";
+		if (CopyLegacySettingsW(oldFolder + L"\\Aero Clips.ini", path)) return;
+		if (CopyLegacySettingsW(oldFolder + L"\\Leaf.ini", path)) return;
+	}
+	if (!appFolder.empty()) CopyLegacySettingsW(appFolder + L"\\Aero Clips.ini", path);
 }
 
 static std::wstring SettingsPathW() {
-	// Caminho estavel das configuracoes (%LOCALAPPDATA%\Aero Clips\Aero Clips.ini):
+	// Caminho estavel das configuracoes (%LOCALAPPDATA%\Leaf\Leaf.ini):
 	// nao muda quando o .exe e movido/recompilado, entao o que o usuario
 	// altera e sempre encontrado na proxima abertura.
 	std::wstring folder = AppDataFolderW();
 	if (folder.empty()) return UiScaleConfigPathW();
 	CreateDirectoryW(folder.c_str(), nullptr);
 	EnsurePrivateFolderAclW(folder);
-	return folder + L"\\Aero Clips.ini";
+	return folder + L"\\Leaf.ini";
 }
 
 static bool IsMicPlaceholderW(const std::wstring& s) {
@@ -504,18 +551,18 @@ static std::wstring FromUtf8(const char* s) {
 }
 static std::string IniGetStr(const std::wstring& path, const wchar_t* key, const char* defVal = "") {
 	char buf[4096] = {};
-	GetPrivateProfileStringA("AeroClips", ToUtf8(key).c_str(), defVal, buf, (DWORD)sizeof(buf), ToUtf8(path).c_str());
+	GetPrivateProfileStringA("Leaf", ToUtf8(key).c_str(), defVal, buf, (DWORD)sizeof(buf), ToUtf8(path).c_str());
 	return std::string(buf);
 }
 static void IniSetStr(const std::wstring& path, const wchar_t* key, const std::wstring& value) {
-	WritePrivateProfileStringA("AeroClips", ToUtf8(key).c_str(), ToUtf8(value).c_str(), ToUtf8(path).c_str());
+	WritePrivateProfileStringA("Leaf", ToUtf8(key).c_str(), ToUtf8(value).c_str(), ToUtf8(path).c_str());
 }
 static void IniSetInt(const std::wstring& path, const wchar_t* key, int value) {
 	char buf[64]; sprintf_s(buf, "%d", value);
-	WritePrivateProfileStringA("AeroClips", ToUtf8(key).c_str(), buf, ToUtf8(path).c_str());
+	WritePrivateProfileStringA("Leaf", ToUtf8(key).c_str(), buf, ToUtf8(path).c_str());
 }
 static int IniGetInt(const std::wstring& path, const wchar_t* key, int defVal) {
-	return GetPrivateProfileIntA("AeroClips", ToUtf8(key).c_str(), defVal, ToUtf8(path).c_str());
+	return GetPrivateProfileIntA("Leaf", ToUtf8(key).c_str(), defVal, ToUtf8(path).c_str());
 }
 static int FindOptionIndex(const std::vector<std::wstring>& opts, const std::wstring& value) {
 	for (int i = 0; i < (int)opts.size(); ++i) if (opts[i] == value) return i;
@@ -524,6 +571,7 @@ static int FindOptionIndex(const std::vector<std::wstring>& opts, const std::wst
 
 static void LoadSettings() {
 	std::wstring path = SettingsPathW();
+	MigrateLegacySettingsW(path);
 	// Migracao: sem configuracoes no caminho estavel, le o .ini antigo da pasta do .exe.
 	if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
 		std::wstring legacy = UiScaleConfigPathW();
@@ -656,7 +704,7 @@ static bool SaveSettings() {
 // FFmpeg embutido
 // O executavel carrega uma copia completa do FFmpeg como recurso (como o OBS
 // faz com as DLLs dele). Na primeira execucao essa copia e gravada em
-// %LOCALAPPDATA%\Aero Clips\ffmpeg.exe, entao o app funciona sozinho, sem
+// %LOCALAPPDATA%\Leaf\ffmpeg.exe, entao o app funciona sozinho, sem
 // precisar de um ffmpeg.exe instalado no PC.
 // ---------------------------------------------------------------------------
 static std::wstring ExtractBundledFfmpegW() {
@@ -676,10 +724,10 @@ static std::wstring ExtractBundledFfmpegW() {
 	std::wstring ini = dir + L"\\ffmpeg.ini";
 
 	wchar_t bundle[128] = {};
-	GetPrivateProfileStringW(L"AeroClips", L"FfmpegBundle", L"", bundle, 128, ini.c_str());
+	GetPrivateProfileStringW(L"Leaf", L"FfmpegBundle", L"", bundle, 128, ini.c_str());
 
 	auto upToDate = [&]() {
-		if (wcscmp(bundle, AERO_FFMPEG_BUNDLE) != 0) return false;
+		if (wcscmp(bundle, LEAF_FFMPEG_BUNDLE) != 0) return false;
 		WIN32_FILE_ATTRIBUTE_DATA fad = {};
 		if (!GetFileAttributesExW(target.c_str(), GetFileExInfoStandard, &fad)) return false;
 		return fad.nFileSizeHigh == 0 && fad.nFileSizeLow == size;
@@ -688,7 +736,7 @@ static std::wstring ExtractBundledFfmpegW() {
 
 	// Duas threads do app podem pedir o ffmpeg ao mesmo tempo (aquecimento e
 	// inicio da gravacao), entao a extracao e serializada por um mutex nomeado.
-	HANDLE lock = CreateMutexW(nullptr, FALSE, L"Local\\AeroClipsFfmpegExtract");
+	HANDLE lock = CreateMutexW(nullptr, FALSE, L"Local\\LeafFfmpegExtract");
 	if (lock) WaitForSingleObject(lock, 20000);
 	std::wstring result;
 	if (upToDate()) {
@@ -702,7 +750,7 @@ static std::wstring ExtractBundledFfmpegW() {
 			BOOL ok = WriteFile(out, bytes, size, &written, nullptr);
 			CloseHandle(out);
 			if (ok && written == size && MoveFileExW(temp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-				WritePrivateProfileStringW(L"AeroClips", L"FfmpegBundle", AERO_FFMPEG_BUNDLE, ini.c_str());
+				WritePrivateProfileStringW(L"Leaf", L"FfmpegBundle", LEAF_FFMPEG_BUNDLE, ini.c_str());
 				result = target;
 			} else {
 				DeleteFileW(temp.c_str());
@@ -1584,7 +1632,7 @@ static void ShowTrayNotification(const std::wstring& title, const std::wstring& 
 	nid.hIcon = (HICON)LoadImageW(g_hInstance, MAKEINTRESOURCEW(IDI_APP_ICON),
 		IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
 	if (!nid.hIcon) nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-	wcsncpy_s(nid.szTip, L"Aero", _TRUNCATE);
+	wcsncpy_s(nid.szTip, L"Leaf", _TRUNCATE);
 
 	if (!g_trayIconAdded) {
 		nid.uFlags = NIF_ICON | NIF_TIP;
@@ -1635,7 +1683,7 @@ static DWORD WINAPI RecordingThread(LPVOID lpParam) {
 		g_isRecording = false;
 		g_isStopping = false;
 		g_statusText = Tr(L"N\u00E3o foi poss\u00EDvel preparar o \u00E1udio do sistema");
-		MessageBoxW(g_main, (TW(L"N\u00E3o foi poss\u00EDvel criar o canal de \u00E1udio do sistema (erro ", L"Could not create the system audio channel (error ") + std::to_wstring(error) + L").").c_str(), L"Aero", MB_OK | MB_ICONERROR);
+		MessageBoxW(g_main, (TW(L"N\u00E3o foi poss\u00EDvel criar o canal de \u00E1udio do sistema (erro ", L"Could not create the system audio channel (error ") + std::to_wstring(error) + L").").c_str(), L"Leaf", MB_OK | MB_ICONERROR);
 		PostMessageW(g_main, WM_USER + 1, 0, 0);
 		return 1;
 	}
@@ -1660,7 +1708,7 @@ static DWORD WINAPI RecordingThread(LPVOID lpParam) {
 		g_isRecording = false;
 		g_isStopping = false;
 		g_statusText = Tr(L"Falha ao iniciar o FFmpeg");
-		MessageBoxW(g_main, (TW(L"N\u00E3o foi poss\u00EDvel iniciar o FFmpeg (erro ", L"Could not start FFmpeg (error ") + std::to_wstring(error) + L").").c_str(), L"Aero", MB_OK | MB_ICONERROR);
+		MessageBoxW(g_main, (TW(L"N\u00E3o foi poss\u00EDvel iniciar o FFmpeg (erro ", L"Could not start FFmpeg (error ") + std::to_wstring(error) + L").").c_str(), L"Leaf", MB_OK | MB_ICONERROR);
 		PostMessageW(g_main, WM_USER + 1, 0, 0);
 		return 1;
 	}
@@ -1719,7 +1767,7 @@ static DWORD WINAPI RecordingThread(LPVOID lpParam) {
 		g_statusText = Tr(L"Falha ao conectar a captura do \u00E1udio do sistema");
 		std::wstring message = TW(L"N\u00E3o foi poss\u00EDvel conectar o \u00E1udio do sistema (erro ", L"Could not connect system audio (error ") + std::to_wstring(connectError) + L").";
 		if (!g_lastFfmpegError.empty()) message += L"\n" + ToWide(g_lastFfmpegError);
-		MessageBoxW(g_main, message.c_str(), L"Aero", MB_OK | MB_ICONERROR);
+		MessageBoxW(g_main, message.c_str(), L"Leaf", MB_OK | MB_ICONERROR);
 		PostMessageW(g_main, WM_USER + 1, 0, 0);
 		return 1;
 	}
@@ -1744,7 +1792,7 @@ static DWORD WINAPI RecordingThread(LPVOID lpParam) {
 		g_isRecording = false;
 		g_isStopping = false;
 		g_statusText = Tr(L"Falha ao iniciar o \u00E1udio do sistema");
-		MessageBoxW(g_main, (TW(L"N\u00E3o foi poss\u00EDvel iniciar os eventos de captura de \u00E1udio (erro ", L"Could not start audio capture events (error ") + std::to_wstring(error) + L").").c_str(), L"Aero", MB_OK | MB_ICONERROR);
+		MessageBoxW(g_main, (TW(L"N\u00E3o foi poss\u00EDvel iniciar os eventos de captura de \u00E1udio (erro ", L"Could not start audio capture events (error ") + std::to_wstring(error) + L").").c_str(), L"Leaf", MB_OK | MB_ICONERROR);
 		PostMessageW(g_main, WM_USER + 1, 0, 0);
 		return 1;
 	}
@@ -1770,7 +1818,7 @@ static DWORD WINAPI RecordingThread(LPVOID lpParam) {
 		g_isRecording = false;
 		g_isStopping = false;
 		g_statusText = Tr(L"Falha ao iniciar a captura do \u00E1udio do sistema");
-		MessageBoxW(g_main, (TW(L"N\u00E3o foi poss\u00EDvel iniciar a captura do \u00E1udio do sistema (erro ", L"Could not start system audio capture (error ") + std::to_wstring(error) + L").").c_str(), L"Aero", MB_OK | MB_ICONERROR);
+		MessageBoxW(g_main, (TW(L"N\u00E3o foi poss\u00EDvel iniciar a captura do \u00E1udio do sistema (erro ", L"Could not start system audio capture (error ") + std::to_wstring(error) + L").").c_str(), L"Leaf", MB_OK | MB_ICONERROR);
 		PostMessageW(g_main, WM_USER + 1, 0, 0);
 		return 1;
 	}
@@ -1808,7 +1856,7 @@ static DWORD WINAPI RecordingThread(LPVOID lpParam) {
 			? TW(L"A captura de \u00E1udio do sistema n\u00E3o p\u00F4de ser iniciada (HRESULT ", L"System audio capture could not be started (HRESULT ") + std::to_wstring((unsigned long)captureError) + L")."
 			: std::wstring(T(L"Tempo limite ao iniciar a captura de \u00E1udio do sistema.", L"Timed out while starting system audio capture."));
 		if (!g_lastFfmpegError.empty()) message += L"\n" + ToWide(g_lastFfmpegError);
-		MessageBoxW(g_main, message.c_str(), L"Aero", MB_OK | MB_ICONERROR);
+		MessageBoxW(g_main, message.c_str(), L"Leaf", MB_OK | MB_ICONERROR);
 		PostMessageW(g_main, WM_USER + 1, 0, 0);
 		return 1;
 	}
@@ -1868,7 +1916,7 @@ static DWORD WINAPI RecordingThread(LPVOID lpParam) {
 		PostMessageW(g_main, WM_USER + 2, 0, 0);
 	} else {
 		g_statusText = TW(L"Erro ao gravar (c\u00F3digo ", L"Recording error (code ") + std::to_wstring(exitCode) + L")";
-		if (!g_lastFfmpegError.empty()) MessageBoxW(g_main, ToWide(std::string(TA("Falha na grava\u00E7\u00E3o:\n", "Recording failed:\n")) + g_lastFfmpegError).c_str(), L"Aero", MB_OK | MB_ICONERROR);
+		if (!g_lastFfmpegError.empty()) MessageBoxW(g_main, ToWide(std::string(TA("Falha na grava\u00E7\u00E3o:\n", "Recording failed:\n")) + g_lastFfmpegError).c_str(), L"Leaf", MB_OK | MB_ICONERROR);
 	}
 	PostMessageW(g_main, WM_USER + 1, 0, 0);
 	return 0;
@@ -1916,7 +1964,7 @@ static void StartRecording() {
 
 	std::wstring ffmpeg = GetFfmpegPathW();
 	if (ffmpeg.empty()) {
-		MessageBoxW(g_main, T(L"FFmpeg n\u00E3o encontrado. Instale o FFmpeg pelo winget ou coloque ffmpeg.exe na pasta do programa.", L"FFmpeg not found. Install FFmpeg via winget or place ffmpeg.exe in the program folder."), L"Aero", MB_OK | MB_ICONWARNING);
+		MessageBoxW(g_main, T(L"FFmpeg n\u00E3o encontrado. Instale o FFmpeg pelo winget ou coloque ffmpeg.exe na pasta do programa.", L"FFmpeg not found. Install FFmpeg via winget or place ffmpeg.exe in the program folder."), L"Leaf", MB_OK | MB_ICONWARNING);
 		return;
 	}
 	EnsureEncoderCaps(ffmpeg);
@@ -1925,14 +1973,14 @@ static void StartRecording() {
 	if (folder.empty()) folder = VideosFolderW();
 	// A gravacao e SOMENTE local: nada de URL ou caminho de rede (UNC) como saida.
 	if (folder.rfind(L"\\\\", 0) == 0 || folder.find(L"://") != std::wstring::npos) {
-		MessageBoxW(g_main, T(L"A pasta de grava\u00E7\u00E3o precisa ser uma pasta local deste PC.", L"The recording folder must be a local folder on this PC."), L"Aero", MB_OK | MB_ICONWARNING);
+		MessageBoxW(g_main, T(L"A pasta de grava\u00E7\u00E3o precisa ser uma pasta local deste PC.", L"The recording folder must be a local folder on this PC."), L"Leaf", MB_OK | MB_ICONWARNING);
 		return;
 	}
 	CreateDirectoryW(folder.c_str(), nullptr);
 	{
 		DWORD attr = GetFileAttributesW(folder.c_str());
 		if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
-			MessageBoxW(g_main, T(L"N\u00E3o foi poss\u00EDvel usar a pasta de grava\u00E7\u00E3o escolhida.", L"Could not use the chosen recording folder."), L"Aero", MB_OK | MB_ICONWARNING);
+			MessageBoxW(g_main, T(L"N\u00E3o foi poss\u00EDvel usar a pasta de grava\u00E7\u00E3o escolhida.", L"Could not use the chosen recording folder."), L"Leaf", MB_OK | MB_ICONWARNING);
 			return;
 		}
 	}
@@ -1942,34 +1990,34 @@ static void StartRecording() {
 	std::wstring resolution = g_ddRes.Current();
 
 	if (format == L"WEBM" && !g_caps.hasOpus && !g_caps.hasVorbis) {
-		MessageBoxW(g_main, T(L"O FFmpeg n\u00E3o possui encoder de \u00E1udio Opus/Vorbis para WEBM.", L"FFmpeg has no Opus/Vorbis audio encoder for WEBM."), L"Aero", MB_OK | MB_ICONWARNING);
+		MessageBoxW(g_main, T(L"O FFmpeg n\u00E3o possui encoder de \u00E1udio Opus/Vorbis para WEBM.", L"FFmpeg has no Opus/Vorbis audio encoder for WEBM."), L"Leaf", MB_OK | MB_ICONWARNING);
 		return;
 	}
 	if (format != L"WEBM" && !g_caps.hasAac) {
-		MessageBoxW(g_main, T(L"O FFmpeg n\u00E3o possui encoder AAC para gravar o \u00E1udio.", L"FFmpeg has no AAC encoder for audio recording."), L"Aero", MB_OK | MB_ICONWARNING);
+		MessageBoxW(g_main, T(L"O FFmpeg n\u00E3o possui encoder AAC para gravar o \u00E1udio.", L"FFmpeg has no AAC encoder for audio recording."), L"Leaf", MB_OK | MB_ICONWARNING);
 		return;
 	}
 
 	UINT systemAudioSampleRate = 0;
 	HRESULT loopbackAvailable = GetDefaultRenderSampleRate(systemAudioSampleRate);
 	if (FAILED(loopbackAvailable) || systemAudioSampleRate == 0) {
-		MessageBoxW(g_main, T(L"N\u00E3o foi poss\u00EDvel acessar o dispositivo de sa\u00EDda de \u00E1udio padr\u00E3o do Windows. Verifique a sa\u00EDda de som e tente novamente.", L"Could not access the Windows default audio output device. Check your sound output and try again."), L"Aero", MB_OK | MB_ICONWARNING);
+		MessageBoxW(g_main, T(L"N\u00E3o foi poss\u00EDvel acessar o dispositivo de sa\u00EDda de \u00E1udio padr\u00E3o do Windows. Verifique a sa\u00EDda de som e tente novamente.", L"Could not access the Windows default audio output device. Check your sound output and try again."), L"Leaf", MB_OK | MB_ICONWARNING);
 		return;
 	}
 
 	if (format == L"WEBM" && !g_caps.hasVp9 && !g_caps.hasVp8) {
-		MessageBoxW(g_main, T(L"O FFmpeg instalado neste PC n\u00E3o possui encoder VP8/VP9 para WEBM. Selecione MP4 ou MKV.", L"The FFmpeg installed on this PC has no VP8/VP9 encoder for WEBM. Select MP4 or MKV."), L"Aero", MB_OK | MB_ICONWARNING);
+		MessageBoxW(g_main, T(L"O FFmpeg instalado neste PC n\u00E3o possui encoder VP8/VP9 para WEBM. Selecione MP4 ou MKV.", L"The FFmpeg installed on this PC has no VP8/VP9 encoder for WEBM. Select MP4 or MKV."), L"Leaf", MB_OK | MB_ICONWARNING);
 		return;
 	}
 
 	if (format == L"WEBM") {
 		if (!g_caps.hasOpus && !g_caps.hasVorbis) {
-			MessageBoxW(g_main, T(L"O FFmpeg instalado neste PC n\u00E3o possui um encoder de \u00E1udio compat\u00EDvel com WEBM (Opus ou Vorbis). Selecione MP4 ou MKV.", L"The FFmpeg installed on this PC has no WEBM-compatible audio encoder (Opus or Vorbis). Select MP4 or MKV."), L"Aero", MB_OK | MB_ICONWARNING);
+			MessageBoxW(g_main, T(L"O FFmpeg instalado neste PC n\u00E3o possui um encoder de \u00E1udio compat\u00EDvel com WEBM (Opus ou Vorbis). Selecione MP4 ou MKV.", L"The FFmpeg installed on this PC has no WEBM-compatible audio encoder (Opus or Vorbis). Select MP4 or MKV."), L"Leaf", MB_OK | MB_ICONWARNING);
 			return;
 		}
 	} else {
 		if (!g_caps.hasAac) {
-			MessageBoxW(g_main, T(L"O FFmpeg instalado neste PC n\u00E3o possui suporte para o encoder de \u00E1udio AAC. Selecione WEBM ou MKV.", L"The FFmpeg installed on this PC does not support the AAC audio encoder. Select WEBM or MKV."), L"Aero", MB_OK | MB_ICONWARNING);
+			MessageBoxW(g_main, T(L"O FFmpeg instalado neste PC n\u00E3o possui suporte para o encoder de \u00E1udio AAC. Selecione WEBM ou MKV.", L"The FFmpeg installed on this PC does not support the AAC audio encoder. Select WEBM or MKV."), L"Leaf", MB_OK | MB_ICONWARNING);
 			return;
 		}
 	}
@@ -1977,7 +2025,7 @@ static void StartRecording() {
 	wchar_t name[128];
 	SYSTEMTIME st;
 	GetLocalTime(&st);
-	swprintf_s(name, L"Aero_%04d-%02d-%02d_%02d-%02d-%02d.%s",
+	swprintf_s(name, L"Leaf_%04d-%02d-%02d_%02d-%02d-%02d.%s",
 		st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
 		format == L"MKV" ? L"mkv" : format == L"WEBM" ? L"webm" : L"mp4");
 	g_lastRecording = folder + L"\\" + name;
@@ -1998,7 +2046,7 @@ static void StartRecording() {
 	if (useWebcam && !webcamName.empty() && !customCamLiveWindow) {
 		webcamInputArgs = ChooseDshowVideoInputArgs(ffmpeg, webcamName);
 		if (webcamInputArgs.empty()) {
-			MessageBoxW(g_main, T(L"N\u00E3o foi poss\u00EDvel abrir a webcam selecionada. Verifique se ela n\u00E3o est\u00E1 sendo usada por outro app.", L"Could not open the selected webcam. Check that it is not in use by another app."), L"Aero", MB_OK | MB_ICONWARNING);
+			MessageBoxW(g_main, T(L"N\u00E3o foi poss\u00EDvel abrir a webcam selecionada. Verifique se ela n\u00E3o est\u00E1 sendo usada por outro app.", L"Could not open the selected webcam. Check that it is not in use by another app."), L"Leaf", MB_OK | MB_ICONWARNING);
 			return;
 		}
 	}
@@ -2014,7 +2062,7 @@ static void StartRecording() {
 			loopbackPipeSuffix = std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
 		}
 	}
-	std::wstring loopbackPipeName = L"\\\\.\\pipe\\AeroClipsLoopback-" + loopbackPipeSuffix;
+	std::wstring loopbackPipeName = L"\\\\.\\pipe\\LeafLoopback-" + loopbackPipeSuffix;
 
 	std::wstring command = QuoteArgW(ffmpeg) + L" -hide_banner -loglevel error";
 
@@ -2424,7 +2472,7 @@ static void EnsureCamPreviewClass() {
 	hc.hInstance = g_hInstance;
 	hc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
 	hc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
-	hc.lpszClassName = L"AeroCamHudWnd";
+	hc.lpszClassName = L"LeafCamHudWnd";
 	RegisterClassExW(&hc);
 	registered = true;
 }
@@ -2507,7 +2555,7 @@ static void ShowCamPreviewWindow(bool forceShow) {
 	if (g_camPreviewWnd) {
 		RECT hr = GetCamPreviewHudRect(g_camPreviewWnd);
 		if (!g_camHudWnd || !IsWindow(g_camHudWnd)) {
-			g_camHudWnd = CreateWindowExW(0, L"AeroCamHudWnd", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+			g_camHudWnd = CreateWindowExW(0, L"LeafCamHudWnd", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
 				hr.left, hr.top, hr.right - hr.left, hr.bottom - hr.top, g_camPreviewWnd, nullptr, g_hInstance, nullptr);
 		} else {
 			SetWindowPos(g_camHudWnd, HWND_TOP, hr.left, hr.top, hr.right - hr.left, hr.bottom - hr.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -2806,10 +2854,10 @@ static void DrawButtonG(Gdiplus::Graphics& g, const UiButton& btn) {
 	if (btn.kind == BtnKind::Scale) {
 		DrawRoundRectG(g, x, y, w, h, S(7.0f),
 			hov ? Gdiplus::Color(255, 44, 44, 50) : Gdiplus::Color(255, 30, 30, 35),
-			hov ? Gdiplus::Color(255, 128, 78, 242) : Gdiplus::Color(255, 60, 60, 66), 1.0f);
+			hov ? Gdiplus::Color(255, 74, 222, 128) : Gdiplus::Color(255, 60, 60, 66), 1.0f);
 		DrawTextW(g, btn.text.c_str(), x, y, w, h, S(12.5f),
 			btn.id == ID_SCALE_RESET ? Gdiplus::FontStyleRegular : Gdiplus::FontStyleBold,
-			Gdiplus::Color(255, 228, 230, 238), Gdiplus::StringAlignmentCenter);
+			Gdiplus::Color(255, 228, 245, 234), Gdiplus::StringAlignmentCenter);
 		return;
 	}
 
@@ -2819,7 +2867,7 @@ static void DrawButtonG(Gdiplus::Graphics& g, const UiButton& btn) {
 				btn.kind == BtnKind::TitleClose ? Gdiplus::Color(255, 196, 43, 62) : Gdiplus::Color(255, 40, 40, 46),
 				Gdiplus::Color(0, 0, 0, 0), 0.0f);
 		}
-		Gdiplus::Pen iconPen(Gdiplus::Color(255, 208, 210, 218), 1.4f);
+		Gdiplus::Pen iconPen(Gdiplus::Color(255, 208, 230, 216), 1.4f);
 		float cx = x + w * 0.5f, cy = y + h * 0.5f;
 		float d = S(5.0f);
 		if (btn.kind == BtnKind::TitleMin) {
@@ -2838,17 +2886,17 @@ static void DrawButtonG(Gdiplus::Graphics& g, const UiButton& btn) {
 		AddRoundedRect(path, x, y, w, h, S(12.0f));
 		if (btn.active) {
 			Gdiplus::LinearGradientBrush glow(Gdiplus::RectF(x, y, w, h),
-				Gdiplus::Color(255, 114, 58, 240), Gdiplus::Color(255, 72, 44, 178),
+				Gdiplus::Color(255, 34, 197, 94), Gdiplus::Color(255, 21, 128, 61),
 				Gdiplus::LinearGradientModeHorizontal);
 			g.FillPath(&glow, &path);
-			Gdiplus::Pen border(Gdiplus::Color(255, 158, 108, 255), 1.0f);
+			Gdiplus::Pen border(Gdiplus::Color(255, 134, 239, 172), 1.0f);
 			g.DrawPath(&border, &path);
 		} else if (hov) {
 			Gdiplus::SolidBrush hoverFill(Gdiplus::Color(255, 36, 36, 42));
 			g.FillPath(&hoverFill, &path);
 		}
 
-		Gdiplus::Pen iconPen(btn.active ? Gdiplus::Color(255, 248, 248, 255) : Gdiplus::Color(255, 172, 174, 184), 1.7f);
+		Gdiplus::Pen iconPen(btn.active ? Gdiplus::Color(255, 248, 255, 250) : Gdiplus::Color(255, 172, 174, 184), 1.7f);
 		float cx = x + S(28.0f), cy = y + h * 0.5f;
 		if (btn.id == ID_NAV_RECORD) {
 			g.DrawLine(&iconPen, cx - S(9.0f), cy + S(4.0f), cx - S(9.0f), cy - S(2.0f));
@@ -2872,7 +2920,7 @@ static void DrawButtonG(Gdiplus::Graphics& g, const UiButton& btn) {
 
 		DrawTextW(g, btn.text.c_str(), x + S(52.0f), y, w - S(60.0f), h, S(14.5f),
 			btn.active ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular,
-			btn.active ? Gdiplus::Color(255, 250, 250, 255) : Gdiplus::Color(255, 202, 204, 214));
+			btn.active ? Gdiplus::Color(255, 250, 255, 252) : Gdiplus::Color(255, 202, 204, 214));
 		return;
 	}
 
@@ -2906,7 +2954,7 @@ static void DrawButtonG(Gdiplus::Graphics& g, const UiButton& btn) {
 		AddRoundedRect(path, x, y, w, h, h * 0.5f);
 		if (btn.toggleOn) {
 			Gdiplus::LinearGradientBrush bg(Gdiplus::RectF(x, y, w, h),
-				Gdiplus::Color(255, 122, 68, 242), Gdiplus::Color(255, 84, 46, 198),
+				Gdiplus::Color(255, 34, 197, 94), Gdiplus::Color(255, 21, 128, 61),
 				Gdiplus::LinearGradientModeHorizontal);
 			g.FillPath(&bg, &path);
 		} else {
@@ -2929,33 +2977,33 @@ static void DrawButtonG(Gdiplus::Graphics& g, const UiButton& btn) {
 
 	if (btn.kind == BtnKind::Hotkey) {
 		DrawRoundRectG(g, x, y, w, h, S(10.0f),
-			btn.active ? Gdiplus::Color(255, 76, 42, 160) : (hov ? Gdiplus::Color(255, 38, 38, 44) : Gdiplus::Color(255, 24, 24, 29)),
-			btn.active ? Gdiplus::Color(255, 168, 114, 255) : (hov ? Gdiplus::Color(255, 108, 72, 200) : Gdiplus::Color(255, 56, 56, 62)),
+			btn.active ? Gdiplus::Color(255, 20, 83, 45) : (hov ? Gdiplus::Color(255, 38, 38, 44) : Gdiplus::Color(255, 24, 24, 29)),
+			btn.active ? Gdiplus::Color(255, 74, 222, 128) : (hov ? Gdiplus::Color(255, 34, 160, 78) : Gdiplus::Color(255, 56, 56, 62)),
 			1.1f);
 		DrawTextW(g, btn.text.c_str(), x + S(10.0f), y, w - S(20.0f), h, S(13.0f),
 			btn.active ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular,
-			Gdiplus::Color(255, 238, 240, 246), Gdiplus::StringAlignmentCenter);
+			Gdiplus::Color(255, 238, 250, 244), Gdiplus::StringAlignmentCenter);
 		return;
 	}
 
 	bool outline = (btn.kind == BtnKind::Outline);
 	bool preset = (btn.kind == BtnKind::Preset);
 	Gdiplus::Color fill = outline ? (hov ? Gdiplus::Color(255, 40, 40, 46) : Gdiplus::Color(255, 30, 30, 35))
-		: (preset && btn.active ? Gdiplus::Color(255, 36, 26, 76) : (hov ? Gdiplus::Color(255, 36, 36, 42) : Gdiplus::Color(255, 24, 24, 29)));
-	Gdiplus::Color border = outline ? Gdiplus::Color(255, 118, 72, 228)
-		: (preset && btn.active ? Gdiplus::Color(255, 132, 82, 246) : (hov ? Gdiplus::Color(255, 88, 88, 96) : Gdiplus::Color(255, 52, 52, 58)));
+		: (preset && btn.active ? Gdiplus::Color(255, 20, 60, 36) : (hov ? Gdiplus::Color(255, 36, 36, 42) : Gdiplus::Color(255, 24, 24, 29)));
+	Gdiplus::Color border = outline ? Gdiplus::Color(255, 34, 197, 94)
+		: (preset && btn.active ? Gdiplus::Color(255, 74, 222, 128) : (hov ? Gdiplus::Color(255, 88, 88, 96) : Gdiplus::Color(255, 52, 52, 58)));
 
 	DrawRoundRectG(g, x, y, w, h, preset ? S(12.0f) : S(10.0f), fill, border, (outline || (preset && btn.active)) ? 1.2f : 1.0f);
 
 	if (btn.id == ID_CHOOSE_FOLDER) {
-		Gdiplus::SolidBrush folderFill(Gdiplus::Color(255, 146, 94, 255));
+		Gdiplus::SolidBrush folderFill(Gdiplus::Color(255, 74, 222, 128));
 		Gdiplus::GraphicsPath fp;
 		AddRoundedRect(fp, x + S(16.0f), y + h * 0.5f - S(5.5f), S(16.0f), S(12.0f), S(2.5f));
 		g.FillPath(&folderFill, &fp);
 		g.FillRectangle(&folderFill, x + S(16.0f), y + h * 0.5f - S(8.0f), S(7.0f), S(3.5f));
 	}
 	if (preset) {
-		Gdiplus::Pen monPen(btn.active ? Gdiplus::Color(255, 210, 192, 255) : Gdiplus::Color(255, 182, 184, 194), 1.4f);
+		Gdiplus::Pen monPen(btn.active ? Gdiplus::Color(255, 192, 255, 210) : Gdiplus::Color(255, 182, 184, 194), 1.4f);
 		float mx = x + S(16.0f), my = y + h * 0.5f - S(6.0f);
 		g.DrawRectangle(&monPen, mx, my, S(15.0f), S(10.0f));
 		g.DrawLine(&monPen, mx + S(4.5f), my + S(12.5f), mx + S(10.5f), my + S(12.5f));
@@ -2965,7 +3013,7 @@ static void DrawButtonG(Gdiplus::Graphics& g, const UiButton& btn) {
 	float textOff = (btn.id == ID_CHOOSE_FOLDER) ? S(18.0f) : (preset ? S(22.0f) : 0.0f);
 	DrawTextW(g, btn.text.c_str(), x + textOff, y, w - textOff, h, S(13.5f),
 		(preset && btn.active) ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular,
-		Gdiplus::Color(255, 234, 236, 242), Gdiplus::StringAlignmentCenter);
+		Gdiplus::Color(255, 234, 250, 240), Gdiplus::StringAlignmentCenter);
 }
 
 static void DrawDropdownG(Gdiplus::Graphics& g, const UiDropdown& dd) {
@@ -2978,11 +3026,11 @@ static void DrawDropdownG(Gdiplus::Graphics& g, const UiDropdown& dd) {
 
 	DrawRoundRectG(g, x, y, w, h, S(10.0f),
 		(open || hov) ? Gdiplus::Color(255, 34, 34, 39) : Gdiplus::Color(255, 24, 24, 29),
-		open ? Gdiplus::Color(255, 134, 82, 252) : (hov ? Gdiplus::Color(255, 94, 94, 102) : Gdiplus::Color(255, 52, 52, 58)),
+		open ? Gdiplus::Color(255, 74, 222, 128) : (hov ? Gdiplus::Color(255, 94, 94, 102) : Gdiplus::Color(255, 52, 52, 58)),
 		1.1f);
 
 	DrawTextW(g, dd.Current().c_str(), x + S(14.0f), y, w - S(38.0f), h, S(14.0f), Gdiplus::FontStyleRegular,
-		Gdiplus::Color(255, 242, 244, 250));
+		Gdiplus::Color(255, 242, 255, 246));
 
 	Gdiplus::Pen arrowPen(Gdiplus::Color(255, 178, 180, 190), 1.6f);
 	float ax = x + w - S(22.0f), ay = y + h * 0.5f - S(2.0f);
@@ -3002,7 +3050,7 @@ static void DrawOpenDropdownMenu(Gdiplus::Graphics& g, int ch) {
 	float itemH = S(34.0f);
 
 	DrawRoundRectG(g, mr.X, mr.Y, mr.Width, mr.Height, S(10.0f),
-		Gdiplus::Color(252, 27, 27, 31), Gdiplus::Color(255, 118, 74, 232), 1.2f);
+		Gdiplus::Color(252, 27, 27, 31), Gdiplus::Color(255, 34, 197, 94), 1.2f);
 
 	for (int i = 0; i < (int)target->options.size(); ++i) {
 		float iy = mr.Y + S(4.0f) + i * itemH;
@@ -3010,12 +3058,12 @@ static void DrawOpenDropdownMenu(Gdiplus::Graphics& g, int ch) {
 		bool isHov = (i == g_hoverOptionIdx);
 		if (isSel || isHov) {
 			DrawRoundRectG(g, mr.X + S(4.0f), iy, mr.Width - S(8.0f), itemH - S(2.0f), S(7.0f),
-				isHov ? Gdiplus::Color(255, 96, 52, 208) : Gdiplus::Color(255, 52, 38, 96),
+				isHov ? Gdiplus::Color(255, 30, 120, 58) : Gdiplus::Color(255, 20, 60, 36),
 				Gdiplus::Color(0, 0, 0, 0), 0.0f);
 		}
 		DrawTextW(g, target->options[i].c_str(), mr.X + S(14.0f), iy, mr.Width - S(28.0f), itemH,
 			S(14.0f), isSel ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular,
-			Gdiplus::Color(255, 242, 244, 255));
+			Gdiplus::Color(255, 242, 255, 248));
 	}
 }
 
@@ -3034,7 +3082,7 @@ static void DrawEditFrames(Gdiplus::Graphics& g) {
 			if (text[0]) {
 				DrawTextW(g, text, ef.rect.X + S(11.0f), ef.rect.Y,
 					ef.rect.Width - S(22.0f), ef.rect.Height, S(15.0f),
-					Gdiplus::FontStyleRegular, Gdiplus::Color(255, 242, 244, 255));
+					Gdiplus::FontStyleRegular, Gdiplus::Color(255, 242, 255, 248));
 			}
 		}
 	}
@@ -3053,21 +3101,21 @@ static void DrawGainSlider(Gdiplus::Graphics& g) {
 		Gdiplus::GraphicsPath fp;
 		AddRoundedRect(fp, x, y, fillW, h, S(4.0f));
 		Gdiplus::LinearGradientBrush fb(Gdiplus::RectF(x, y, fillW, h),
-			Gdiplus::Color(255, 102, 56, 224), Gdiplus::Color(255, 152, 98, 255),
+			Gdiplus::Color(255, 21, 128, 61), Gdiplus::Color(255, 74, 222, 128),
 			Gdiplus::LinearGradientModeHorizontal);
 		g.FillPath(&fb, &fp);
 	}
 
 	float midX = x + w * 0.5f;
-	Gdiplus::Pen notchPen(Gdiplus::Color(150, 180, 175, 220), 1.5f);
+	Gdiplus::Pen notchPen(Gdiplus::Color(150, 180, 220, 190), 1.5f);
 	g.DrawLine(&notchPen, midX, y - S(4.0f), midX, y + h + S(4.0f));
 
 	float tx = x + fillW, ty = y + h * 0.5f;
-	Gdiplus::SolidBrush thumbGlow(Gdiplus::Color(85, 148, 92, 255));
+	Gdiplus::SolidBrush thumbGlow(Gdiplus::Color(85, 92, 255, 148));
 	g.FillEllipse(&thumbGlow, tx - S(12.0f), ty - S(12.0f), S(24.0f), S(24.0f));
-	Gdiplus::SolidBrush thumbCore(Gdiplus::Color(255, 245, 244, 255));
+	Gdiplus::SolidBrush thumbCore(Gdiplus::Color(255, 245, 255, 248));
 	g.FillEllipse(&thumbCore, tx - S(8.0f), ty - S(8.0f), S(16.0f), S(16.0f));
-	Gdiplus::Pen thumbRing(Gdiplus::Color(255, 134, 82, 255), 2.2f);
+	Gdiplus::Pen thumbRing(Gdiplus::Color(255, 34, 197, 94), 2.2f);
 	g.DrawEllipse(&thumbRing, tx - S(8.0f), ty - S(8.0f), S(16.0f), S(16.0f));
 
 	const wchar_t* ticks[] = { L"0%", L"50%", L"100% (Padr\u00E3o)", L"150%", L"200%" };
@@ -3079,7 +3127,7 @@ static void DrawGainSlider(Gdiplus::Graphics& g) {
 		if (i == 4) drawX = x + w - S(104.0f);
 		Gdiplus::StringAlignment align = (i == 0 ? Gdiplus::StringAlignmentNear : (i == 4 ? Gdiplus::StringAlignmentFar : Gdiplus::StringAlignmentCenter));
 		DrawTextW(g, ticks[i], drawX, y + S(13.0f), S(110.0f), S(16.0f), S(11.0f), Gdiplus::FontStyleRegular,
-			Gdiplus::Color(255, 138, 138, 174), align);
+			Gdiplus::Color(255, 138, 158, 146), align);
 	}
 
 	wchar_t badge[64];
@@ -3087,9 +3135,9 @@ static void DrawGainSlider(Gdiplus::Graphics& g) {
 	else swprintf_s(badge, L"%d%% (%+.1f dB)", g_micGainPercent, 20.0 * log10(g_micGainPercent / 100.0));
 
 	DrawRoundRectG(g, x + w + S(22.0f), y - S(12.0f), S(150.0f), S(32.0f), S(10.0f),
-		Gdiplus::Color(255, 28, 28, 32), Gdiplus::Color(255, 96, 62, 196), 1.2f);
+		Gdiplus::Color(255, 28, 28, 32), Gdiplus::Color(255, 34, 120, 64), 1.2f);
 	DrawTextW(g, badge, x + w + S(22.0f), y - S(12.0f), S(150.0f), S(32.0f), S(13.0f), Gdiplus::FontStyleBold,
-		Gdiplus::Color(255, 236, 234, 242), Gdiplus::StringAlignmentCenter);
+		Gdiplus::Color(255, 236, 250, 242), Gdiplus::StringAlignmentCenter);
 }
 
 static void UpdateGainFromMouseX(int mouseX) {
@@ -3107,7 +3155,7 @@ static void ApplyUiScale(float newScale) {
 	g_uiScale = std::clamp(newScale, 0.75f, 1.50f);
 	if (!SaveSettings() && !g_uiScaleSaveWarningShown) {
 		g_uiScaleSaveWarningShown = true;
-		MessageBoxW(g_main, T(L"N\u00E3o foi poss\u00EDvel salvar as configura\u00E7\u00F5es da interface na pasta do aplicativo. Verifique as permiss\u00F5es.", L"Could not save the interface settings in the application folder. Check permissions."), L"Aero", MB_OK | MB_ICONWARNING);
+		MessageBoxW(g_main, T(L"N\u00E3o foi poss\u00EDvel salvar as configura\u00E7\u00F5es da interface na pasta do aplicativo. Verifique as permiss\u00F5es.", L"Could not save the interface settings in the application folder. Check permissions."), L"Leaf", MB_OK | MB_ICONWARNING);
 	}
 	if (!IsZoomed(g_main)) {
 		HMONITOR mon = MonitorFromWindow(g_main, MONITOR_DEFAULTTONEAREST);
@@ -3191,7 +3239,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 		break;
 	}
 	case WM_USER + 2: {
-		ShowTrayNotification(T(L"Aero - Grava\u00E7\u00E3o conclu\u00EDda", L"Aero - Recording complete"),
+		ShowTrayNotification(T(L"Leaf - Grava\u00E7\u00E3o conclu\u00EDda", L"Leaf - Recording complete"),
 			TW(L"Salvo em: ", L"Saved to: ") + g_lastRecording);
 		break;
 	}
@@ -3532,10 +3580,10 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 		Gdiplus::Pen sideBorder(Gdiplus::Color(255, 48, 48, 54), 1.0f);
 		g.DrawLine(&sideBorder, sw - 0.5f, th, sw - 0.5f, (float)ch);
 
-		DrawTextW(g, L"Aero", S(16.0f), 0.0f, S(150.0f), th, S(14.0f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 232, 234, 252));
+		DrawTextW(g, L"Leaf", S(16.0f), 0.0f, S(150.0f), th, S(14.0f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 232, 250, 240));
 
-		DrawTextW(g, L"Aero", S(30.0f), S(64.0f), S(120.0f), S(32.0f), S(21.0f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 244, 245, 255));
-		DrawTextW(g, L"AERO", S(30.0f), S(130.0f), S(160.0f), S(18.0f), S(11.0f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 140, 142, 150));
+		DrawTextW(g, L"Leaf", S(30.0f), S(64.0f), S(120.0f), S(32.0f), S(21.0f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 244, 255, 249));
+		DrawTextW(g, L"LEAF", S(30.0f), S(130.0f), S(160.0f), S(18.0f), S(11.0f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 140, 142, 150));
 		DrawTextW(g, L"Screen studio", S(30.0f), S(150.0f), S(160.0f), S(18.0f), S(12.5f), Gdiplus::FontStyleRegular, Gdiplus::Color(255, 140, 142, 150));
 
 		float cx = sw + S(26.0f);
@@ -3556,7 +3604,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 			// Card 3: Configuracao Rapida (RESOLUCAO + botao de gravacao e,
 			// abaixo, os 4 presets em grade 2x2 com campos pequenos)
 			DrawRoundRectG(g, cx, S(262.0f), cardW, S(173.0f), S(16.0f), Gdiplus::Color(255, 28, 28, 32), Gdiplus::Color(255, 52, 52, 58), 1.0f);
-			DrawTextW(g, L"Configura\u00E7\u00E3o R\u00E1pida", cx + S(20.0f), S(268.0f), S(220.0f), S(20.0f), S(14.0f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 238, 240, 246));
+			DrawTextW(g, L"Configura\u00E7\u00E3o R\u00E1pida", cx + S(20.0f), S(268.0f), S(220.0f), S(20.0f), S(14.0f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 238, 250, 244));
 		} else if (g_activeTab == Tab::Devices) {
 			// Cabecalho "Camera & Atalhos" removido a pedido; a aba comeca
 			// direto no botao de atualizar dispositivos e nos cards.
@@ -3565,27 +3613,27 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 			DrawRoundRectG(g, cx, S(370.0f), cardW, S(140.0f), S(16.0f), Gdiplus::Color(255, 28, 28, 32), Gdiplus::Color(255, 52, 52, 58), 1.0f);
 			DrawRoundRectG(g, cx, S(522.0f), cardW, S(86.0f), S(16.0f), Gdiplus::Color(255, 28, 28, 32), Gdiplus::Color(255, 52, 52, 58), 1.0f);
 
-			Gdiplus::SolidBrush purpleIcon(Gdiplus::Color(255, 132, 76, 255));
-			g.FillEllipse(&purpleIcon, cx + S(22.0f), S(136.0f), S(28.0f), S(28.0f));
-			Gdiplus::SolidBrush camDot(Gdiplus::Color(255, 244, 245, 255));
+			Gdiplus::SolidBrush greenIcon(Gdiplus::Color(255, 74, 222, 128));
+			g.FillEllipse(&greenIcon, cx + S(22.0f), S(136.0f), S(28.0f), S(28.0f));
+			Gdiplus::SolidBrush camDot(Gdiplus::Color(255, 244, 255, 249));
 			g.FillEllipse(&camDot, cx + S(31.0f), S(145.0f), S(10.0f), S(10.0f));
-			DrawTextW(g, L"Webcam (Overlay)", cx + S(60.0f), S(138.0f), S(200.0f), S(24.0f), S(14.5f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 240, 242, 248));
+			DrawTextW(g, L"Webcam (Overlay)", cx + S(60.0f), S(138.0f), S(200.0f), S(24.0f), S(14.5f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 240, 250, 245));
 
 			Gdiplus::GraphicsPath micBody;
 			AddRoundedRect(micBody, cx + S(29.0f), S(264.0f), S(13.0f), S(18.0f), S(6.5f));
-			g.FillPath(&purpleIcon, &micBody);
-			Gdiplus::Pen micArc(Gdiplus::Color(255, 132, 78, 250), 2.0f);
+			g.FillPath(&greenIcon, &micBody);
+			Gdiplus::Pen micArc(Gdiplus::Color(255, 34, 197, 94), 2.0f);
 			g.DrawArc(&micArc, cx + S(24.0f), S(269.0f), S(23.0f), S(16.0f), 0.0f, 180.0f);
-			DrawTextW(g, L"Microfone", cx + S(60.0f), S(266.0f), S(200.0f), S(24.0f), S(14.5f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 240, 242, 248));
+			DrawTextW(g, L"Microfone", cx + S(60.0f), S(266.0f), S(200.0f), S(24.0f), S(14.5f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 240, 250, 245));
 
-			g.FillRectangle(&purpleIcon, cx + S(24.0f), S(390.0f), S(5.0f), S(11.0f));
-			g.FillRectangle(&purpleIcon, cx + S(32.0f), S(384.0f), S(5.0f), S(17.0f));
-			g.FillRectangle(&purpleIcon, cx + S(40.0f), S(379.0f), S(5.0f), S(22.0f));
-			DrawTextW(g, L"Ganho do Microfone", cx + S(60.0f), S(382.0f), S(220.0f), S(24.0f), S(14.5f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 240, 242, 248));
+			g.FillRectangle(&greenIcon, cx + S(24.0f), S(390.0f), S(5.0f), S(11.0f));
+			g.FillRectangle(&greenIcon, cx + S(32.0f), S(384.0f), S(5.0f), S(17.0f));
+			g.FillRectangle(&greenIcon, cx + S(40.0f), S(379.0f), S(5.0f), S(22.0f));
+			DrawTextW(g, L"Ganho do Microfone", cx + S(60.0f), S(382.0f), S(220.0f), S(24.0f), S(14.5f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 240, 250, 245));
 			DrawGainSlider(g);
-			DrawTextW(g, T(L"Ouvir meu microfone", L"Listen to my microphone"), cx + S(26.0f), S(476.0f), S(260.0f), S(22.0f), S(13.0f), Gdiplus::FontStyleRegular, Gdiplus::Color(255, 214, 216, 226));
+			DrawTextW(g, T(L"Ouvir meu microfone", L"Listen to my microphone"), cx + S(26.0f), S(476.0f), S(260.0f), S(22.0f), S(13.0f), Gdiplus::FontStyleRegular, Gdiplus::Color(255, 214, 240, 226));
 
-			DrawTextW(g, L"Atalhos de Teclado (Globais)", cx + S(22.0f), S(530.0f), S(320.0f), S(22.0f), S(14.0f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 240, 242, 248));
+			DrawTextW(g, L"Atalhos de Teclado (Globais)", cx + S(22.0f), S(530.0f), S(320.0f), S(22.0f), S(14.0f), Gdiplus::FontStyleBold, Gdiplus::Color(255, 240, 250, 245));
 			DrawTextW(g, L"Clique em um bot\u00E3o para trocar a tecla", cx + cardW - S(280.0f), S(530.0f), S(258.0f), S(22.0f), S(12.0f), Gdiplus::FontStyleRegular, Gdiplus::Color(255, 146, 148, 158), Gdiplus::StringAlignmentFar);
 		}
 
@@ -3664,7 +3712,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 		IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
 	wc.hIconSm = (HICON)LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_APP_ICON),
 		IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
-	wc.lpszClassName = L"AeroClipsFrutiger";
+	wc.lpszClassName = L"LeafFrutiger";
 	RegisterClassExW(&wc);
 
 	RECT work = { 0, 0, 1280, 720 };
@@ -3689,7 +3737,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 	}
 
 	g_main = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName,
-		L"Aero", WS_POPUP | WS_CLIPCHILDREN | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME,
+		L"Leaf", WS_POPUP | WS_CLIPCHILDREN | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME,
 		winX, winY, winW, winH, nullptr, nullptr, hInstance, nullptr);
 
 	if (!g_main) return 0;

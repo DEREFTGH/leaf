@@ -1,0 +1,11 @@
+#include <windows.h>
+#include "resource.h"
+
+// FFmpeg completo embutido no executavel. O app extrai esta copia para
+// %LOCALAPPDATA%\Leaf\ffmpeg.exe na primeira execucao, entao nao
+// depende de nenhum ffmpeg.exe instalado no PC.
+IDR_FFMPEG RCDATA "resources\\ffmpeg.exe"
+
+// Icone do app (16 a 256 px). Este mesmo recurso vira o icone do .exe
+// no Explorer e o icone da janela/bandeja em tempo de execucao.
+IDI_APP_ICON ICON "resources\\app.ico"

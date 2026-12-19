@@ -1,7 +1,7 @@
-Aero
+Leaf recorder
 Copyright © 2026 Zeniel Otsuka. All rights reserved.
 
-Aero is free to download and use, for personal purposes, through its
+Leaf recorder is free to download and use, for personal purposes, through its
 official releases.
 
 You may view the source code and compile it for your own personal,
@@ -11,11 +11,11 @@ Without prior written permission, you may not:
 - copy, modify, merge, publish, distribute, sublicense, rent, sell or
   resell this software;
 - publish modified or derivative versions of it; or
-- claim authorship of Aero, in whole or in part.
+- claim authorship of Leaf recorder, in whole or in part.
 
 The source code is published for transparency and educational purposes
 only. No rights are granted beyond those expressly stated here.
 
 Note: the embedded FFmpeg binary is distributed under its own license
-terms (see the FFmpeg project). This license applies to the Aero
+terms (see the FFmpeg project). This license applies to the Leaf recorder
 source code and artwork only.
