@@ -1,7 +1,0 @@
-<Solution>
-  <Configurations>
-    <Platform Name="x64" />
-    <Platform Name="x86" />
-  </Configurations>
-  <Project Path="Aero/Aero.vcxproj" Id="231a9628-c679-407b-b6e0-385a3a653e1f" />
-</Solution>
