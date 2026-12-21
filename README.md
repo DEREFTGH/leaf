@@ -78,6 +78,6 @@ Leaf is free and made in spare time. If it helped you, consider supporting its d
 
 ## License
 
-Copyright © 2026 Abraham. All rights reserved.
+Copyright © 2026 Leaf recorder. All rights reserved.
 
 Leaf recorder is free to download and use from the official Releases. Copying, redistributing, selling, reselling, publishing modified versions, or claiming authorship of Leaf recorder (in whole or in part) is prohibited without written permission. See the [LICENSE](LICENSE) file for details.
