@@ -9,8 +9,10 @@ Leaf recorder (called simply **Leaf** inside the app) is a simple, fast screen r
 - **Resolutions**: original screen size, 1920×1080, 1280×720 or 854×480
 - **Webcam overlay**: choose the device, position (four corners or fully custom — drag the preview anywhere on the screen) and size (240px, 320px or 420px)
 - **Microphone**: separate device selection with adjustable gain (0–200%), plus an optional **listen-to-yourself** mode (real-time mic monitoring through your speakers/headphones)
-- **System audio** captured automatically (Windows WASAPI loopback) and mixed with the microphone
-- **Global hotkeys** for record, pause and stop (customizable), recording pause/resume
+- **System audio** captured automatically (Windows WASAPI loopback) and mixed with the microphone, timestamp-aligned to the video
+- **Screen capture** via DXGI Desktop Duplication with automatic fallback to GDI capture, so 60 FPS recordings don't freeze when games/fullscreen apps take over
+- **Global hotkeys** for record, pause and stop (customizable), recording pause/resume without adding paused time or desyncing audio
+- Settings that affect recording (format, FPS, resolution, devices, presets) are locked while recording, including while paused
 - **Portuguese (BR) and English** interface, adjustable UI scale
 - Hardware-accelerated encoding when available (AMD AMF / NVIDIA NVENC / Intel QSV), with a fast software fallback
 
@@ -36,7 +38,7 @@ See [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) for the full security audit behind 
 
 ## Download
 
-Download the latest `LeafSetup.exe` from this repository's **Releases** page and run it. Leaf recorder installs to `Program Files\Leaf recorder` with Start Menu (and optional desktop) shortcuts and a standard uninstaller. Settings from older Aero installations are migrated automatically on first run. Because the installer is not code-signed yet, Windows SmartScreen may show an "unknown publisher" warning — choose *More info → Run anyway*.
+Download the latest `LeafSetup.exe` from this repository's **Releases** page and run it. Leaf recorder installs to `Program Files\Leaf recorder` with Start Menu (and optional desktop) shortcuts and a standard uninstaller. Because the installer is not code-signed yet, Windows SmartScreen may show an "unknown publisher" warning — choose *More info → Run anyway*.
 
 ## Building from source
 
@@ -78,6 +80,6 @@ Leaf is free and made in spare time. If it helped you, consider supporting its d
 
 ## License
 
-Copyright © 2026 Leaf recorder. All rights reserved.
+Copyright © 2026 Zeniel Otsuka. All rights reserved.
 
 Leaf recorder is free to download and use from the official Releases. Copying, redistributing, selling, reselling, publishing modified versions, or claiming authorship of Leaf recorder (in whole or in part) is prohibited without written permission. See the [LICENSE](LICENSE) file for details.

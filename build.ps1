@@ -13,13 +13,13 @@ if (Test-Path $vswhere) {
 if (-not $msbuild) { $msbuild = "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" }
 if (-not (Test-Path $msbuild)) { throw "MSBuild not found. Install Visual Studio with the MSBuild component." }
 $exeNames = @("Leaf.exe")
-$oldExeNames = @("Aero.exe", "Aero Clips.exe", "Leaf Clips.exe")
-$pdbNames = @("Leaf.pdb", "Aero.pdb", "Aero Clips.pdb")
+$oldExeNames = @("Leaf Clips.exe")
+$pdbNames = @("Leaf.pdb")
 $buildExe = Join-Path $root "x64\Release\Leaf.exe"
 $destino = Join-Path $root "Leaf.exe"
 
 # 1) Close any open instance (otherwise the .exe stays locked and cannot be deleted)
-Get-Process -Name "Leaf", "Aero", "Aero Clips" -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process -Name "Leaf" -ErrorAction SilentlyContinue | Stop-Process -Force
 
 # 2) Delete ALL old copies of the executable inside the repository
 $antigos = @(Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -in $exeNames -or $_.Name -in $oldExeNames })
@@ -73,7 +73,7 @@ foreach ($f in @(Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinu
 }
 # Stale .ini files in build folders (settings live in
 # %LOCALAPPDATA%\Leaf and in the .ini next to Leaf.exe at the root).
-foreach ($f in @(Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue | Where-Object { ($_.Name -eq "Leaf.ini" -or $_.Name -eq "Aero Clips.ini") -and $_.FullName -match "\\x64\\" })) {
+foreach ($f in @(Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "Leaf.ini" -and $_.FullName -match "\\x64\\" })) {
     Remove-Item $f.FullName -Force
 }
 

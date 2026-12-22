@@ -30,15 +30,6 @@ Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortugue
 [Tasks]
 Name: "desktopicon"; Description: "Criar atalho na area de trabalho"; GroupDescription: "Atalhos:"; Flags: unchecked
 
-[InstallDelete]
-; Limpa instalacoes antigas do Aero (o instalador antigo era 32 bits e ficava
-; em Program Files (x86)\Aero) e os atalhos com o nome antigo.
-Type: filesandordirs; Name: "{commonpf32}\Aero"
-Type: filesandordirs; Name: "{commonpf}\Aero"
-Type: files; Name: "{commonprograms}\Aero.lnk"
-Type: files; Name: "{commondesktop}\Aero.lnk"
-Type: files; Name: "{autodesktop}\Aero.lnk"
-
 [Files]
 Source: "Leaf.exe"; DestDir: "{app}"; Flags: ignoreversion
 
